@@ -449,7 +449,7 @@ class ACInfinityDevice(ACInfinityController):
         try:
             await self._send_command(command)
 
-            self.state.level_off = value
+            self.state.level_on = value
             self._config_changed_since_last_update = True
         finally:
             await self._execute_disconnect()
