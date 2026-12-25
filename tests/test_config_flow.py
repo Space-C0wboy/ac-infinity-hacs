@@ -1,8 +1,11 @@
 """Proves the user setup step lists AC Infinity devices and ignores every other BLE device."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from ac_infinity_ble.const import MANUFACTURER_ID
 
 from custom_components.ac_infinity.config_flow import ConfigFlow
@@ -42,3 +45,16 @@ async def test_other_ble_devices_are_skipped_not_a_crash(hass):
 async def test_no_devices(hass):
     result = await _user_step(hass, [])
     assert result["type"] == "abort" and result["reason"] == "no_devices_found"
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json"])
+def test_setup_messages_have_text(name):
+    path = Path(__file__).parents[1] / "custom_components" / "ac_infinity" / name
+    config = json.loads(path.read_text(encoding="utf-8"))["config"]
+    assert config["step"]["user"]["data"]["address"]
+    assert config["error"].keys() >= {"cannot_connect", "unknown"}
+    assert config["abort"].keys() >= {
+        "already_configured",
+        "already_in_progress",
+        "no_devices_found",
+    }
