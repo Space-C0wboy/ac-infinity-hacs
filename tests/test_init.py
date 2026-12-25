@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ADDRESS, CONF_SERVICE_DATA
+from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -20,7 +21,7 @@ HA_BLUETOOTH = "homeassistant.components.bluetooth"
 
 
 @pytest.fixture
-async def fan(hass):
+async def fan(hass, request):
     """A loaded fan entry, plus the set of Bluetooth callbacks still registered for it."""
     mock_integration(hass, MockModule("bluetooth_adapters"))
     listening = set()
@@ -35,7 +36,11 @@ async def fan(hass):
         domain=DOMAIN,
         data={
             CONF_ADDRESS: ADDRESS,
-            CONF_SERVICE_DATA: {"type": 6, "name": "D-T4A1B", "version": 3},
+            CONF_SERVICE_DATA: {
+                "type": getattr(request, "param", 6),
+                "name": "D-T4A1B",
+                "version": 3,
+            },
         },
     )
     entry.add_to_hass(hass)
@@ -68,6 +73,14 @@ async def test_removed_fan_is_no_longer_listened_to(hass, fan):
     assert result == {"require_restart": False}
     assert not listening
     assert entry.entry_id not in hass.data[DOMAIN]
+
+
+@pytest.mark.parametrize("fan", [9], indirect=True)
+async def test_unlisted_device_type_still_gets_entities(hass, fan):
+    for domain in ("fan", "number", "select", "sensor", "switch"):
+        assert hass.states.async_all(domain), domain
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), fan[0].entry_id)
+    assert device.model == "Unknown type 9"
 
 
 async def test_changes_show_without_an_advertisement(hass, fan):
@@ -103,6 +116,7 @@ async def test_changes_show_without_an_advertisement(hass, fan):
     assert state.attributes["percentage"] == 80
     state = await shown("fan", "turn_off", "Fan")
     assert state.attributes["percentage"] == 20
+    assert state.state == "off"  # Off mode, although Min Speed keeps it spinning
 
     trigger = hass.states.async_all("switch")[0]
     await hass.services.async_call(

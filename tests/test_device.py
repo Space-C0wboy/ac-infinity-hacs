@@ -30,6 +30,28 @@ async def test_set_max_speed_leaves_min_speed_alone():
     assert (work_type, level) == (1, 0)
 
 
+@pytest.mark.parametrize(
+    ("command", "args"), [("turn_on", (7,)), ("turn_off", ()), ("set_speed", (10,))]
+)
+async def test_a_failed_command_changes_nothing_and_disconnects(command, args):
+    device = ACInfinityDevice(
+        Mock(),
+        DeviceInfoEx(
+            type=6, name="D-T4A1B", version=3, work_type=3, fan=5, level_off=1, level_on=4
+        ),
+    )
+    device._ensure_connected = AsyncMock()
+    device._execute_disconnect = AsyncMock()
+    device._send_command = AsyncMock(side_effect=TimeoutError)
+
+    with pytest.raises(TimeoutError):
+        await getattr(device, command)(*args)
+
+    state = device.state
+    assert (state.work_type, state.fan, state.level_off, state.level_on) == (3, 5, 1, 4)
+    device._execute_disconnect.assert_awaited_once()
+
+
 @pytest.fixture
 async def unpolled():
     """A fan as it is after a restart: its saved settings are not read yet."""
@@ -70,6 +92,21 @@ async def test_a_loaded_cycle_duration_of_zero_is_kept(unpolled):
     unpolled.state.cycle_off = 0
     await unpolled.async_set_cycle_on(1)
     assert sent(unpolled) == [22, 8, 0, 0, 0, 60, 0, 0, 0, 0]
+
+
+async def test_polled_fahrenheit_thresholds_are_resent_until_changed(unpolled):
+    data = bytearray(28)
+    data[22:26] = 76, 24, 51, 11  # high F, C then low F, C: neither F is the rounded C
+    unpolled._send_command.return_value = bytes(data)
+    await unpolled.update()
+
+    unpolled._send_command.reset_mock()
+    await unpolled.async_set_auto_mode_high_temp_enabled(True)
+    assert sent(unpolled)[3:7] == [76, 24, 51, 11]
+
+    unpolled._send_command.reset_mock()
+    await unpolled.async_set_auto_high_temp(25)
+    assert sent(unpolled)[3:7] == [77, 25, 51, 11]
 
 
 class FakeClient:
@@ -156,3 +193,49 @@ async def test_overlapping_changes_to_shared_settings_are_all_kept(device):
     config = device.auto_mode
     assert (config.high_temp, config.low_temp, config.low_temp_enabled) == (28, 15, False)
     assert (device.state.cycle_on, device.state.cycle_off) == (9, 8)
+
+
+@pytest.mark.parametrize(
+    ("command", "value", "params", "changed"),
+    [
+        ("set_speed", 5, [16, 1, 2, 18, 1, 5], {"work_type": 2, "fan": 5, "level_on": 5}),
+        ("set_speed", 0, [16, 1, 1, 17, 1, 0], {"work_type": 1, "fan": 0, "level_off": 0}),
+        ("async_set_mode", 3, [16, 1, 3], {"work_type": 3}),
+        ("async_set_min_speed", 2, [17, 1, 2], {"level_off": 2}),
+        ("async_set_max_speed", 7, [18, 1, 7], {"level_on": 7}),
+        ("async_set_timer_to_on", 5, [20, 4, 0, 0, 1, 44], {"timer_to_on": 5}),
+        ("async_set_timer_to_off", 5, [21, 4, 0, 0, 1, 44], {"timer_to_off": 5}),
+        ("async_set_backlight", 2, [33, 1, 2], {"backlight": 2}),
+        ("async_set_temp_calibration", -1, [36, 3, 30, 255, 0], {"temp_calibration": -1}),
+    ],
+)
+async def test_each_setter_sends_its_parameter(unpolled, command, value, params, changed):
+    await getattr(unpolled, command)(value)
+    assert sent(unpolled) == params
+    assert {key: getattr(unpolled.state, key) for key in changed} == changed
+
+
+async def test_a_poll_is_decoded(unpolled):
+    def reply(*params):
+        return bytes([0, 0, 0, len(params), 0, 0, 0, 0, 0, 0, *params])
+
+    model = reply(
+        *(16, 1, 3),
+        *(17, 1, 2),
+        *(18, 1, 8),
+        *(19, 7, 0b1010, 86, 30, 50, 10, 70, 40),
+        *(20, 4, 0, 0, 1, 44),  # 300 s
+        *(21, 4, 0, 0, 2, 88),  # 600 s
+        *(22, 8, 0, 0, 0, 60, 0, 0, 0, 120),
+    )
+    extra = reply(*(24, 4, 0, 0, 0, 180), *(33, 1, 2), *(35, 2, 0, 3), *(36, 3, 30, 255, 0))
+    unpolled._send_command.side_effect = [model, extra]
+
+    await unpolled.update()
+
+    state = unpolled.state
+    assert (state.work_type, state.level_off, state.level_on) == (3, 2, 8)
+    assert state.auto_mode == AutoModeConfig(True, 30, False, 10, True, 70, False, 40, 86, 50)
+    assert (state.timer_to_on, state.timer_to_off) == (5, 10)
+    assert (state.cycle_on, state.cycle_off, state.time_remaining) == (1, 2, 3)
+    assert (state.backlight, state.temp_buffer, state.temp_calibration) == (2, 3, -1)

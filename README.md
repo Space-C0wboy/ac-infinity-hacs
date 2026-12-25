@@ -56,6 +56,8 @@ A custom [Home Assistant](https://www.home-assistant.io/) integration for **loca
 | **AC Infinity AIRTAP T-series** (T4 / T6 / T8 / T10 …) | Primary target of this fork. Reports BLE device type `6` (“Airtap Series”). |
 | UIS Controller **67 / 69 / 69 Pro** | Inherited from the upstream `ac-infinity-ble` library; may work, but the extra entities here are tuned for the AIRTAP. |
 
+Any other AC Infinity type also gets the entities, untested, with the model shown as "Unknown type N".
+
 Got a model that's detected but missing/odd entities? Please [open an issue][issues] with the model and firmware version.
 
 ## Requirements
@@ -132,7 +134,7 @@ automation:
     action:
       - service: fan.turn_on
         target:
-          entity_id: fan.d_6l1x2_fan
+          entity_id: fan.airtap_fan
         data:
           percentage: 100
 
@@ -144,7 +146,7 @@ automation:
     action:
       - service: fan.turn_off
         target:
-          entity_id: fan.d_6l1x2_fan
+          entity_id: fan.airtap_fan
 ```
 
 *(Replace the entity IDs with your own.)* To switch into an automatic mode instead, use `fan.set_preset_mode` with one of `Auto`, `Timer to On`, `Timer to Off`, or `Cycle`.
