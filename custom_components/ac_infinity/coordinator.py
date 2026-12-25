@@ -5,7 +5,7 @@ import contextlib
 import logging
 
 import async_timeout
-from ac_infinity_ble.const import MANUFACTURER_ID
+from ac_infinity_ble.const import MANUFACTURER_ID, CallbackType
 from bleak.backends.device import BLEDevice
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.active_update_coordinator import (
@@ -14,7 +14,7 @@ from homeassistant.components.bluetooth.active_update_coordinator import (
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
 
-from .device import ACInfinityDevice
+from .device import ACInfinityDevice, DeviceInfoEx
 
 DEVICE_STARTUP_TIMEOUT = 30
 
@@ -39,6 +39,19 @@ class ACInfinityDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None]
         self.ble_device = ble_device
         self.controller = controller
         self._device_ready = asyncio.Event()
+
+    @callback
+    def _async_start(self) -> None:
+        """Listen for advertisements and for state changes made by commands."""
+        super()._async_start()
+        self._on_stop.append(self.controller.register_callback(self._async_handle_device_update))
+
+    @callback
+    def _async_handle_device_update(self, _state: DeviceInfoEx, change: CallbackType) -> None:
+        """Show a change at once; the fan's next differing advertisement may be far off."""
+        # _async_handle_bluetooth_event already updates the entities for advertisements.
+        if change is not CallbackType.ADVERTISEMENT:
+            self.async_update_listeners()
 
     @callback
     def _needs_poll(

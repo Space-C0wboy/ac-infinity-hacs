@@ -56,6 +56,8 @@ A custom [Home Assistant](https://www.home-assistant.io/) integration for **loca
 | **AC Infinity AIRTAP T-series** (T4 / T6 / T8 / T10 …) | Primary target of this fork. Reports BLE device type `6` (“Airtap Series”). |
 | UIS Controller **67 / 69 / 69 Pro** | Inherited from the upstream `ac-infinity-ble` library; may work, but the extra entities here are tuned for the AIRTAP. |
 
+Any other AC Infinity type also gets the entities, untested, with the model shown as "Unknown type N".
+
 Got a model that's detected but missing/odd entities? Please [open an issue][issues] with the model and firmware version.
 
 ## Requirements
@@ -132,7 +134,7 @@ automation:
     action:
       - service: fan.turn_on
         target:
-          entity_id: fan.d_6l1x2_fan
+          entity_id: fan.airtap_fan
         data:
           percentage: 100
 
@@ -144,7 +146,7 @@ automation:
     action:
       - service: fan.turn_off
         target:
-          entity_id: fan.d_6l1x2_fan
+          entity_id: fan.airtap_fan
 ```
 
 *(Replace the entity IDs with your own.)* To switch into an automatic mode instead, use `fan.set_preset_mode` with one of `Auto`, `Timer to On`, `Timer to Off`, or `Cycle`.
@@ -156,6 +158,7 @@ automation:
 | **"Config flow could not be loaded: 500 Internal Server Error"** | The upstream config flow crashed (`KeyError: 2306`) when *any* other BLE device was present on a manual add. **Fixed in this fork** — update to the latest. |
 | **"Cannot connect" during setup, or entities go unavailable** | Bluetooth signal too weak. Move an **ESP32 Bluetooth proxy** to the vent grille; retry. See [Bluetooth range](#bluetooth-range--please-read). |
 | **Mode shows `unknown` after a restart** | Expected briefly — the mode isn't broadcast in advertisements; it fills in after the first poll (~30 s). |
+| **"Cycle durations are not loaded" or "Auto mode configuration is not loaded"** | The fan's settings have not been read since the restart, and the command would overwrite the ones you did not change. Try again after the first poll (~30 s, longer on a weak link). |
 | **No humidity / VPD entities** | AIRTAP T-series are temperature-only; those entities only appear for sensor-equipped controllers. |
 
 To capture debug logs, add to `configuration.yaml`:

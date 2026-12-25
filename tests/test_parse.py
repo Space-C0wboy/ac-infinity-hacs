@@ -18,6 +18,13 @@ def advert(dev_type=11, version=3, temp_c=23.5, hum=55.0, fan=4, port=2, vpd=1.2
 
 
 def test_airtap_advert_decodes():
+    d = parse_manufacturer_data(advert(dev_type=6))
+    assert d.name == "D-T4A1B"
+    assert (d.tmp, d.hum, d.fan) == (23.5, 55.0, 4)
+    assert (d.choose_port, d.vpd) == (None, None)
+
+
+def test_controller_69_pro_advert_decodes():
     d = parse_manufacturer_data(advert())
     assert d.name == "G-T4A1B"
     assert (d.tmp, d.hum, d.fan) == (23.5, 55.0, 4)
