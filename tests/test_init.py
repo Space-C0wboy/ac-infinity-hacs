@@ -103,6 +103,7 @@ async def test_changes_show_without_an_advertisement(hass, fan):
     assert state.attributes["percentage"] == 80
     state = await shown("fan", "turn_off", "Fan")
     assert state.attributes["percentage"] == 20
+    assert state.state == "off"  # Off mode, although Min Speed keeps it spinning
 
     trigger = hass.states.async_all("switch")[0]
     await hass.services.async_call(

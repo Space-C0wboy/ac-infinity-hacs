@@ -84,6 +84,16 @@ class ACInfinityFan(ActiveBluetoothCoordinatorEntity[ACInfinityDataUpdateCoordin
             connections={(dr.CONNECTION_BLUETOOTH, device.address)},
         )
 
+    @property
+    def is_on(self) -> bool:
+        """Return whether the fan is in a running mode."""
+        # FanEntity derives this from percentage and preset, which contradicts the
+        # Mode select: Off can report a speed, and On can run at speed 0.
+        work_type = self._device.state.work_type
+        if work_type is None:  # not polled yet: go by whether it is spinning
+            return bool(self._device.state.fan)
+        return work_type != WORK_TYPE_OFF
+
     async def async_set_percentage(self, percentage: int) -> None:
         """Set the speed of the fan, as a percentage."""
         speed = 0
@@ -119,15 +129,6 @@ class ACInfinityFan(ActiveBluetoothCoordinatorEntity[ACInfinityDataUpdateCoordin
     def _update_attrs(self) -> None:
         """Handle updating _attr values."""
         work_type = self._device.state.work_type
-        # The device's real state is (mode, speed). Mirror the mode here so the
-        # fan toggle never contradicts the Mode select: off only in Off mode, on
-        # in any running mode (On/Auto/Timer/Cycle). Before the first poll
-        # work_type is unknown, so fall back to whether the fan is actually
-        # spinning. The percentage always reflects the live speed.
-        if work_type is None:
-            self._attr_is_on = bool(self._device.state.fan)
-        else:
-            self._attr_is_on = work_type != WORK_TYPE_OFF
         self._attr_preset_mode = WORK_TYPE_TO_PRESET.get(work_type)
         self._attr_percentage = ranged_value_to_percentage(SPEED_RANGE, self._device.state.fan or 0)
 
