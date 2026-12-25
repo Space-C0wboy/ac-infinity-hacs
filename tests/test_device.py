@@ -193,3 +193,49 @@ async def test_overlapping_changes_to_shared_settings_are_all_kept(device):
     config = device.auto_mode
     assert (config.high_temp, config.low_temp, config.low_temp_enabled) == (28, 15, False)
     assert (device.state.cycle_on, device.state.cycle_off) == (9, 8)
+
+
+@pytest.mark.parametrize(
+    ("command", "value", "params", "changed"),
+    [
+        ("set_speed", 5, [16, 1, 2, 18, 1, 5], {"work_type": 2, "fan": 5, "level_on": 5}),
+        ("set_speed", 0, [16, 1, 1, 17, 1, 0], {"work_type": 1, "fan": 0, "level_off": 0}),
+        ("async_set_mode", 3, [16, 1, 3], {"work_type": 3}),
+        ("async_set_min_speed", 2, [17, 1, 2], {"level_off": 2}),
+        ("async_set_max_speed", 7, [18, 1, 7], {"level_on": 7}),
+        ("async_set_timer_to_on", 5, [20, 4, 0, 0, 1, 44], {"timer_to_on": 5}),
+        ("async_set_timer_to_off", 5, [21, 4, 0, 0, 1, 44], {"timer_to_off": 5}),
+        ("async_set_backlight", 2, [33, 1, 2], {"backlight": 2}),
+        ("async_set_temp_calibration", -1, [36, 3, 30, 255, 0], {"temp_calibration": -1}),
+    ],
+)
+async def test_each_setter_sends_its_parameter(unpolled, command, value, params, changed):
+    await getattr(unpolled, command)(value)
+    assert sent(unpolled) == params
+    assert {key: getattr(unpolled.state, key) for key in changed} == changed
+
+
+async def test_a_poll_is_decoded(unpolled):
+    def reply(*params):
+        return bytes([0, 0, 0, len(params), 0, 0, 0, 0, 0, 0, *params])
+
+    model = reply(
+        *(16, 1, 3),
+        *(17, 1, 2),
+        *(18, 1, 8),
+        *(19, 7, 0b1010, 86, 30, 50, 10, 70, 40),
+        *(20, 4, 0, 0, 1, 44),  # 300 s
+        *(21, 4, 0, 0, 2, 88),  # 600 s
+        *(22, 8, 0, 0, 0, 60, 0, 0, 0, 120),
+    )
+    extra = reply(*(24, 4, 0, 0, 0, 180), *(33, 1, 2), *(35, 2, 0, 3), *(36, 3, 30, 255, 0))
+    unpolled._send_command.side_effect = [model, extra]
+
+    await unpolled.update()
+
+    state = unpolled.state
+    assert (state.work_type, state.level_off, state.level_on) == (3, 2, 8)
+    assert state.auto_mode == AutoModeConfig(True, 30, False, 10, True, 70, False, 40, 86, 50)
+    assert (state.timer_to_on, state.timer_to_off) == (5, 10)
+    assert (state.cycle_on, state.cycle_off, state.time_remaining) == (1, 2, 3)
+    assert (state.backlight, state.temp_buffer, state.temp_calibration) == (2, 3, -1)
