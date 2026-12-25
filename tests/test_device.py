@@ -30,6 +30,28 @@ async def test_set_max_speed_leaves_min_speed_alone():
     assert (work_type, level) == (1, 0)
 
 
+@pytest.mark.parametrize(
+    ("command", "args"), [("turn_on", (7,)), ("turn_off", ()), ("set_speed", (10,))]
+)
+async def test_a_failed_command_changes_nothing_and_disconnects(command, args):
+    device = ACInfinityDevice(
+        Mock(),
+        DeviceInfoEx(
+            type=6, name="D-T4A1B", version=3, work_type=3, fan=5, level_off=1, level_on=4
+        ),
+    )
+    device._ensure_connected = AsyncMock()
+    device._execute_disconnect = AsyncMock()
+    device._send_command = AsyncMock(side_effect=TimeoutError)
+
+    with pytest.raises(TimeoutError):
+        await getattr(device, command)(*args)
+
+    state = device.state
+    assert (state.work_type, state.fan, state.level_off, state.level_on) == (3, 5, 1, 4)
+    device._execute_disconnect.assert_awaited_once()
+
+
 @pytest.fixture
 async def unpolled():
     """A fan as it is after a restart: its saved settings are not read yet."""

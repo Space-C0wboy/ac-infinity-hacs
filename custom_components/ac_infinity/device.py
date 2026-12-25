@@ -166,8 +166,8 @@ class ACInfinityDevice(ACInfinityController):
             # The library would send 10, and the fan saves that as its max speed.
             await self._async_set_mode(WORK_TYPE_ON)
             return
-        await super().turn_on(speed)
-        self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
+        level = speed if speed is not None else self.max_speed or 10
+        await self._async_set_level(WORK_TYPE_ON, level)
 
     @_one_at_a_time
     async def turn_off(self) -> None:
@@ -175,13 +175,29 @@ class ACInfinityDevice(ACInfinityController):
             # The library would send 0, and the fan saves that as its min speed.
             await self._async_set_mode(WORK_TYPE_OFF)
             return
-        await super().turn_off()
-        self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
+        await self._async_set_level(WORK_TYPE_OFF, self.min_speed)
 
     @_one_at_a_time
     async def set_speed(self, speed: int) -> None:
-        await super().set_speed(speed)
-        self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
+        await self._async_set_level(WORK_TYPE_ON if speed > 0 else WORK_TYPE_OFF, speed)
+
+    async def _async_set_level(self, work_type: int, level: int) -> None:
+        """Send on or off with its speed. The caller holds the session lock."""
+        # Not the library's methods: they record the change before sending it.
+        command = self._protocol.set_level(self.state.type, work_type, level, 0, self.sequence)
+        await self._ensure_connected()
+        try:
+            await self._send_command(command)
+
+            self.state.work_type = work_type
+            self.state.fan = level
+            if work_type == WORK_TYPE_ON:
+                self.state.level_on = level
+            else:
+                self.state.level_off = level
+            self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
+        finally:
+            await self._execute_disconnect()
 
     @_one_at_a_time
     async def update(self) -> None:
