@@ -134,7 +134,7 @@ automation:
     action:
       - service: fan.turn_on
         target:
-          entity_id: fan.d_6l1x2_fan
+          entity_id: fan.airtap_fan
         data:
           percentage: 100
 
@@ -146,7 +146,7 @@ automation:
     action:
       - service: fan.turn_off
         target:
-          entity_id: fan.d_6l1x2_fan
+          entity_id: fan.airtap_fan
 ```
 
 *(Replace the entity IDs with your own.)* To switch into an automatic mode instead, use `fan.set_preset_mode` with one of `Auto`, `Timer to On`, `Timer to Off`, or `Cycle`.
