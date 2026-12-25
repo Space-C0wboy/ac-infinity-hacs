@@ -35,7 +35,7 @@ WORK_TYPES = (
 _LOGGER = logging.getLogger(ACInfinityController.__module__)
 # Connecting suppresses the fan's advertisements and ties up a single proxy's
 # radio, so poll sparingly (settings change rarely; user changes still trigger
-# an immediate poll via _config_changed_since_last_update).
+# a poll at the next advertisement via _config_changed_since_last_update).
 _MIN_SECONDS_BETWEEN_POLLS = 90
 
 
@@ -160,9 +160,20 @@ class ACInfinityDevice(ACInfinityController):
             or seconds_since_last_update > _MIN_SECONDS_BETWEEN_POLLS
         )
 
-    turn_on = _one_at_a_time(ACInfinityController.turn_on)
-    turn_off = _one_at_a_time(ACInfinityController.turn_off)
-    set_speed = _one_at_a_time(ACInfinityController.set_speed)
+    @_one_at_a_time
+    async def turn_on(self, speed: int | None = None) -> None:
+        await super().turn_on(speed)
+        self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
+
+    @_one_at_a_time
+    async def turn_off(self) -> None:
+        await super().turn_off()
+        self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
+
+    @_one_at_a_time
+    async def set_speed(self, speed: int) -> None:
+        await super().set_speed(speed)
+        self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
 
     @_one_at_a_time
     async def update(self) -> None:
@@ -359,6 +370,7 @@ class ACInfinityDevice(ACInfinityController):
 
             self.state.auto_mode = config
             self._config_changed_since_last_update = True
+            self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
         finally:
             await self._execute_disconnect()
 
@@ -381,6 +393,7 @@ class ACInfinityDevice(ACInfinityController):
 
             self.state.level_off = value
             self._config_changed_since_last_update = True
+            self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
         finally:
             await self._execute_disconnect()
 
@@ -486,5 +499,6 @@ class ACInfinityDevice(ACInfinityController):
 
             self.state.level_on = value
             self._config_changed_since_last_update = True
+            self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
         finally:
             await self._execute_disconnect()
