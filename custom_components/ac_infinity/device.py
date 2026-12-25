@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
+import functools
 import logging
 from dataclasses import dataclass
 
@@ -70,6 +72,21 @@ class AutoModeConfig:
     low_humidity: int
 
 
+def _one_at_a_time(method):
+    """Hold the device's session lock for the whole connect, send, disconnect sequence.
+
+    Each sequence ends by dropping the shared connection, so an overlapping one would
+    lose it. The lock is not reentrant: a decorated method must not call another.
+    """
+
+    @functools.wraps(method)
+    async def wrapper(self, *args, **kwargs):
+        async with self._session_lock:
+            return await method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class ACInfinityDevice(ACInfinityController):
     _config_changed_since_last_update = False
 
@@ -84,6 +101,7 @@ class ACInfinityDevice(ACInfinityController):
             state=state,
             advertisement_data=advertisement_data,
         )
+        self._session_lock = asyncio.Lock()
 
         if self._state is DeviceInfo:
             self._state = DeviceInfoEx(**self._state.__dict__)
@@ -142,6 +160,11 @@ class ACInfinityDevice(ACInfinityController):
             or seconds_since_last_update > _MIN_SECONDS_BETWEEN_POLLS
         )
 
+    turn_on = _one_at_a_time(ACInfinityController.turn_on)
+    turn_off = _one_at_a_time(ACInfinityController.turn_off)
+    set_speed = _one_at_a_time(ACInfinityController.set_speed)
+
+    @_one_at_a_time
     async def update(self) -> None:
         """Poll the device to update state date, including data not present in BLE advertisements."""
         await self._ensure_connected()
@@ -231,6 +254,7 @@ class ACInfinityDevice(ACInfinityController):
         """Set the device's mode to automatic."""
         await self.async_set_mode(WORK_TYPE_AUTO)
 
+    @_one_at_a_time
     async def async_set_mode(self, work_type: int) -> None:
         """Set the device's operating mode (work_type)."""
         if work_type not in WORK_TYPES:
@@ -260,8 +284,7 @@ class ACInfinityDevice(ACInfinityController):
                 "Auto mode configuration is not loaded; cannot change configuration values"
             )
 
-        new_config = dataclasses.replace(self.auto_mode, high_temp=round(value))
-        await self.async_set_auto_mode_config(new_config)
+        await self.async_set_auto_mode_config(high_temp=round(value))
 
     async def async_set_auto_low_temp(self, value: float) -> None:
         if self.auto_mode is None:
@@ -269,8 +292,7 @@ class ACInfinityDevice(ACInfinityController):
                 "Auto mode configuration is not loaded; cannot change configuration values"
             )
 
-        new_config = dataclasses.replace(self.auto_mode, low_temp=round(value))
-        await self.async_set_auto_mode_config(new_config)
+        await self.async_set_auto_mode_config(low_temp=round(value))
 
     async def async_set_auto_mode_high_temp_enabled(self, enabled: bool) -> None:
         if self.auto_mode is None:
@@ -278,8 +300,7 @@ class ACInfinityDevice(ACInfinityController):
                 "Auto mode configuration is not loaded; cannot change configuration values"
             )
 
-        new_config = dataclasses.replace(self.auto_mode, high_temp_enabled=enabled)
-        await self.async_set_auto_mode_config(new_config)
+        await self.async_set_auto_mode_config(high_temp_enabled=enabled)
 
     async def async_set_auto_mode_low_temp_enabled(self, enabled: bool) -> None:
         if self.auto_mode is None:
@@ -287,12 +308,13 @@ class ACInfinityDevice(ACInfinityController):
                 "Auto mode configuration is not loaded; cannot change configuration values"
             )
 
-        new_config = dataclasses.replace(self.auto_mode, low_temp_enabled=enabled)
-        await self.async_set_auto_mode_config(new_config)
+        await self.async_set_auto_mode_config(low_temp_enabled=enabled)
 
-    async def async_set_auto_mode_config(self, config: AutoModeConfig) -> None:
-        if config is None:
-            raise ValueError("config cannot be None")
+    @_one_at_a_time
+    async def async_set_auto_mode_config(self, **changes) -> None:
+        """Change some auto mode settings; the command carries all of them."""
+        # Merged under the lock, so a change made while this one waited is kept.
+        config = dataclasses.replace(self.auto_mode, **changes)
         _LOGGER.debug("%s: Setting auto mode config to %s", self.name, config)
 
         def byte_for_temp_hum_enabled_switches(config: AutoModeConfig) -> int:
@@ -340,6 +362,7 @@ class ACInfinityDevice(ACInfinityController):
         finally:
             await self._execute_disconnect()
 
+    @_one_at_a_time
     async def async_set_min_speed(self, value: int) -> None:
         """Set the minimum fan speed for auto and other dynamic modes."""
         if value not in range(0, 11):
@@ -384,6 +407,7 @@ class ACInfinityDevice(ACInfinityController):
         finally:
             await self._execute_disconnect()
 
+    @_one_at_a_time
     async def async_set_timer_to_on(self, minutes: int) -> None:
         """Set the 'timer to on' duration, in minutes."""
         _LOGGER.debug("%s: Setting timer-to-on to %s min", self.name, minutes)
@@ -391,6 +415,7 @@ class ACInfinityDevice(ACInfinityController):
             [20, 4] + self._minutes_seconds_bytes(minutes), timer_to_on=int(minutes)
         )
 
+    @_one_at_a_time
     async def async_set_timer_to_off(self, minutes: int) -> None:
         """Set the 'timer to off' duration, in minutes."""
         _LOGGER.debug("%s: Setting timer-to-off to %s min", self.name, minutes)
@@ -398,8 +423,15 @@ class ACInfinityDevice(ACInfinityController):
             [21, 4] + self._minutes_seconds_bytes(minutes), timer_to_off=int(minutes)
         )
 
-    async def async_set_cycle(self, on_minutes: int, off_minutes: int) -> None:
-        """Set the cycle on/off durations, in minutes."""
+    @_one_at_a_time
+    async def async_set_cycle(
+        self, on_minutes: int | None = None, off_minutes: int | None = None
+    ) -> None:
+        """Set the cycle on/off durations, in minutes. None keeps the current one."""
+        if on_minutes is None:
+            on_minutes = self.state.cycle_on or 0
+        if off_minutes is None:
+            off_minutes = self.state.cycle_off or 0
         _LOGGER.debug("%s: Setting cycle to on=%s off=%s min", self.name, on_minutes, off_minutes)
         await self._async_set_duration(
             [22, 8]
@@ -411,17 +443,19 @@ class ACInfinityDevice(ACInfinityController):
 
     async def async_set_cycle_on(self, minutes: int) -> None:
         """Set the cycle 'on' duration (minutes), keeping the current off."""
-        await self.async_set_cycle(int(minutes), self.state.cycle_off or 0)
+        await self.async_set_cycle(on_minutes=int(minutes))
 
     async def async_set_cycle_off(self, minutes: int) -> None:
         """Set the cycle 'off' duration (minutes), keeping the current on."""
-        await self.async_set_cycle(self.state.cycle_on or 0, int(minutes))
+        await self.async_set_cycle(off_minutes=int(minutes))
 
+    @_one_at_a_time
     async def async_set_backlight(self, value: int) -> None:
         """Set the display backlight brightness gear."""
         _LOGGER.debug("%s: Setting backlight to %s", self.name, value)
         await self._async_set_duration([33, 1, int(value) & 0xFF], backlight=int(value))
 
+    @_one_at_a_time
     async def async_set_temp_calibration(self, celsius: int) -> None:
         """Set the temperature calibration offset, in degrees C.
 
@@ -433,6 +467,7 @@ class ACInfinityDevice(ACInfinityController):
         _LOGGER.debug("%s: Setting temp calibration to %s C", self.name, c)
         await self._async_set_duration([36, 3, f & 0xFF, c & 0xFF, 0], temp_calibration=c)
 
+    @_one_at_a_time
     async def async_set_max_speed(self, value: int) -> None:
         """Set the maximum fan speed for auto and other dynamic modes."""
         if value not in range(0, 11):
