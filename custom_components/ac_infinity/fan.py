@@ -16,7 +16,7 @@ from homeassistant.util.percentage import (
     ranged_value_to_percentage,
 )
 
-from .const import DEVICE_MODEL, DOMAIN, MANUFACTURER
+from .const import DOMAIN, MANUFACTURER, device_model
 from .coordinator import ACInfinityDataUpdateCoordinator, ActiveBluetoothCoordinatorEntity
 from .device import (
     WORK_TYPE_AUTO,
@@ -78,7 +78,7 @@ class ACInfinityFan(ActiveBluetoothCoordinatorEntity[ACInfinityDataUpdateCoordin
         self._attr_unique_id = f"{self._device.address}_{slugify(name)}"
         self._attr_device_info = DeviceInfo(
             name=device.name,
-            model=DEVICE_MODEL[device.state.type],
+            model=device_model(device.state.type),
             manufacturer=MANUFACTURER,
             sw_version=str(device.state.version),
             connections={(dr.CONNECTION_BLUETOOTH, device.address)},

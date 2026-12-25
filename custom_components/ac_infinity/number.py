@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import slugify
 from homeassistant.util.percentage import percentage_to_ranged_value, ranged_value_to_percentage
 
-from .const import DEVICE_MODEL, DOMAIN, MANUFACTURER
+from .const import DOMAIN, MANUFACTURER, device_model
 from .coordinator import ACInfinityDataUpdateCoordinator, ActiveBluetoothCoordinatorEntity
 from .device import ACInfinityDevice
 from .fan import SPEED_RANGE
@@ -128,7 +128,7 @@ class ACInfinityNumber(
         self._attr_unique_id = f"{self._device.address}_number_{slugify(name)}"
         self._attr_device_info = DeviceInfo(
             name=device.name,
-            model=DEVICE_MODEL[device.state.type],
+            model=device_model(device.state.type),
             manufacturer=MANUFACTURER,
             sw_version=str(device.state.version),
             connections={(dr.CONNECTION_BLUETOOTH, device.address)},
