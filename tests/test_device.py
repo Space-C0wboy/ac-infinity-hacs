@@ -94,6 +94,21 @@ async def test_a_loaded_cycle_duration_of_zero_is_kept(unpolled):
     assert sent(unpolled) == [22, 8, 0, 0, 0, 60, 0, 0, 0, 0]
 
 
+async def test_polled_fahrenheit_thresholds_are_resent_until_changed(unpolled):
+    data = bytearray(28)
+    data[22:26] = 76, 24, 51, 11  # high F, C then low F, C: neither F is the rounded C
+    unpolled._send_command.return_value = bytes(data)
+    await unpolled.update()
+
+    unpolled._send_command.reset_mock()
+    await unpolled.async_set_auto_mode_high_temp_enabled(True)
+    assert sent(unpolled)[3:7] == [76, 24, 51, 11]
+
+    unpolled._send_command.reset_mock()
+    await unpolled.async_set_auto_high_temp(25)
+    assert sent(unpolled)[3:7] == [77, 25, 51, 11]
+
+
 class FakeClient:
     """A connection that answers every command after giving other tasks a turn."""
 

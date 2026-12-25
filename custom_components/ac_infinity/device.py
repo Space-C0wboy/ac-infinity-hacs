@@ -70,6 +70,9 @@ class AutoModeConfig:
     high_humidity: int
     low_humidity_enabled: bool
     low_humidity: int
+    # As the fan stored them: recomputing from whole degrees C can be 1 F off.
+    high_temp_f: int | None = None
+    low_temp_f: int | None = None
 
 
 def _one_at_a_time(method):
@@ -228,6 +231,8 @@ class ACInfinityDevice(ACInfinityController):
                         low_temp=data[25],
                         high_humidity=data[26],
                         low_humidity=data[27],
+                        high_temp_f=data[22],
+                        low_temp_f=data[24],
                     )
 
                     # Walk the response's [param][len][value...] TLVs to read the
@@ -352,6 +357,10 @@ class ACInfinityDevice(ACInfinityController):
     @_one_at_a_time
     async def async_set_auto_mode_config(self, **changes) -> None:
         """Change some auto mode settings; the command carries all of them."""
+        # A new Celsius threshold makes the stored Fahrenheit one stale.
+        for key in ("high_temp", "low_temp"):
+            if key in changes:
+                changes[f"{key}_f"] = None
         # Merged under the lock, so a change made while this one waited is kept.
         config = dataclasses.replace(self.auto_mode, **changes)
         _LOGGER.debug("%s: Setting auto mode config to %s", self.name, config)
@@ -371,10 +380,15 @@ class ACInfinityDevice(ACInfinityController):
 
         temp_hum_enabled_switches = byte_for_temp_hum_enabled_switches(config)
         # Note: Logic does not differ based on value of is_degree, as that is a display flag only.
-        # The protocol has both Celsius and Fahrenheit values; our data model uses Celsius only.
-        high_temp_f = round(c_to_f(config.high_temp))
+        # The protocol has both Celsius and Fahrenheit values. Entities use Celsius only, so
+        # Fahrenheit is computed just for a threshold that is new or was never polled.
+        high_temp_f = config.high_temp_f
+        if high_temp_f is None:
+            high_temp_f = round(c_to_f(config.high_temp))
         high_temp_c = config.high_temp
-        low_temp_f = round(c_to_f(config.low_temp))
+        low_temp_f = config.low_temp_f
+        if low_temp_f is None:
+            low_temp_f = round(c_to_f(config.low_temp))
         low_temp_c = config.low_temp
 
         command = [
