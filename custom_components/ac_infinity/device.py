@@ -162,11 +162,19 @@ class ACInfinityDevice(ACInfinityController):
 
     @_one_at_a_time
     async def turn_on(self, speed: int | None = None) -> None:
+        if speed is None and self.max_speed is None:
+            # The library would send 10, and the fan saves that as its max speed.
+            await self._async_set_mode(WORK_TYPE_ON)
+            return
         await super().turn_on(speed)
         self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
 
     @_one_at_a_time
     async def turn_off(self) -> None:
+        if self.min_speed is None:
+            # The library would send 0, and the fan saves that as its min speed.
+            await self._async_set_mode(WORK_TYPE_OFF)
+            return
         await super().turn_off()
         self._fire_callbacks(CallbackType.UPDATE_RESPONSE)
 
@@ -268,6 +276,10 @@ class ACInfinityDevice(ACInfinityController):
     @_one_at_a_time
     async def async_set_mode(self, work_type: int) -> None:
         """Set the device's operating mode (work_type)."""
+        await self._async_set_mode(work_type)
+
+    async def _async_set_mode(self, work_type: int) -> None:
+        """Send the operating mode and no speed. The caller holds the session lock."""
         if work_type not in WORK_TYPES:
             raise ValueError(f"Unsupported work_type: {work_type}")
 
@@ -442,9 +454,11 @@ class ACInfinityDevice(ACInfinityController):
     ) -> None:
         """Set the cycle on/off durations, in minutes. None keeps the current one."""
         if on_minutes is None:
-            on_minutes = self.state.cycle_on or 0
+            on_minutes = self.state.cycle_on
         if off_minutes is None:
-            off_minutes = self.state.cycle_off or 0
+            off_minutes = self.state.cycle_off
+        if on_minutes is None or off_minutes is None:
+            raise ValueError("Cycle durations are not loaded; cannot change only one of them")
         _LOGGER.debug("%s: Setting cycle to on=%s off=%s min", self.name, on_minutes, off_minutes)
         await self._async_set_duration(
             [22, 8]

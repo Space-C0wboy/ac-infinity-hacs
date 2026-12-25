@@ -30,6 +30,48 @@ async def test_set_max_speed_leaves_min_speed_alone():
     assert (work_type, level) == (1, 0)
 
 
+@pytest.fixture
+async def unpolled():
+    """A fan as it is after a restart: its saved settings are not read yet."""
+    device = ACInfinityDevice(Mock(), DeviceInfoEx(type=6, name="D-T4A1B", version=3))
+    device._ensure_connected = AsyncMock()
+    device._execute_disconnect = AsyncMock()
+    device._send_command = AsyncMock()
+    return device
+
+
+def sent(device):
+    """The parameters in the one command sent, without its header and checksum."""
+    device._send_command.assert_awaited_once()
+    return list(device._send_command.await_args.args[0][10:-2])
+
+
+@pytest.mark.parametrize(("command", "work_type"), [("turn_on", 2), ("turn_off", 1)])
+async def test_on_and_off_before_the_first_poll_send_no_speed(unpolled, command, work_type):
+    await getattr(unpolled, command)()
+    assert sent(unpolled) == [16, 1, work_type]
+    assert unpolled.state.work_type == work_type
+    assert (unpolled.min_speed, unpolled.max_speed) == (None, None)
+
+
+async def test_turn_on_at_a_speed_before_the_first_poll_sends_it(unpolled):
+    await unpolled.turn_on(5)
+    assert sent(unpolled) == [16, 1, 2, 18, 1, 5]
+
+
+@pytest.mark.parametrize("command", ["async_set_cycle_on", "async_set_cycle_off"])
+async def test_one_cycle_duration_before_the_first_poll_is_refused(unpolled, command):
+    with pytest.raises(ValueError, match="not loaded"):
+        await getattr(unpolled, command)(9)
+    unpolled._send_command.assert_not_awaited()
+
+
+async def test_a_loaded_cycle_duration_of_zero_is_kept(unpolled):
+    unpolled.state.cycle_off = 0
+    await unpolled.async_set_cycle_on(1)
+    assert sent(unpolled) == [22, 8, 0, 0, 0, 60, 0, 0, 0, 0]
+
+
 class FakeClient:
     """A connection that answers every command after giving other tasks a turn."""
 

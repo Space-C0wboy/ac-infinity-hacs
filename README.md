@@ -156,6 +156,7 @@ automation:
 | **"Config flow could not be loaded: 500 Internal Server Error"** | The upstream config flow crashed (`KeyError: 2306`) when *any* other BLE device was present on a manual add. **Fixed in this fork** — update to the latest. |
 | **"Cannot connect" during setup, or entities go unavailable** | Bluetooth signal too weak. Move an **ESP32 Bluetooth proxy** to the vent grille; retry. See [Bluetooth range](#bluetooth-range--please-read). |
 | **Mode shows `unknown` after a restart** | Expected briefly — the mode isn't broadcast in advertisements; it fills in after the first poll (~30 s). |
+| **"Cycle durations are not loaded" or "Auto mode configuration is not loaded"** | The fan's settings have not been read since the restart, and the command would overwrite the ones you did not change. Try again after the first poll (~30 s, longer on a weak link). |
 | **No humidity / VPD entities** | AIRTAP T-series are temperature-only; those entities only appear for sensor-equipped controllers. |
 
 To capture debug logs, add to `configuration.yaml`:
